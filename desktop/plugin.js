@@ -18,11 +18,12 @@
  * detail goes back to the app's look and nothing else changes.
  *
  * Two scripts. The new-chat wing (see "The wing" below): the app's own wing art,
- * read from the app and dithered on a WebGL canvas placed inside the new-chat
- * surface, found by its `data-chat-landing` attribute, and sized to the
- * composer. And the print inks (see "Print inks"), which draw the dot tiles and
- * the rule for the CSS. Built against Hermes Desktop at hermes-agent d66d7495aa
- * (2026-12-04).
+ * read once from the app's stylesheet, dithered on a WebGL canvas in the
+ * plugin's own layer in <body>. The theme's CSS names the new chat and its
+ * composer as CSS anchors and the layer follows them, so the script never looks
+ * up or changes the app's markup. And the print inks (see "Print inks"), which
+ * draw the dot tiles and the rule for the CSS. Built against Hermes Desktop at
+ * hermes-agent d66d7495aa (2026-12-04).
  *
  * Mona Sans ships inside the app. Inter and IBM Plex Mono come from Google
  * Fonts (one stylesheet request when the theme is applied); offline, headlines
@@ -356,6 +357,16 @@ ${P}:not(.dark) {
   }
 }
 
+/* The wing's anchors: its layer follows the new chat's stage and its composer
+   by CSS anchor positioning (see "The wing"), so its script never looks them
+   up. Not while a page (Library, Settings, …) is painted over the chat. */
+${P}:not([data-route-covered]) [data-chat-landing='true'] {
+  anchor-name: --ultramarine-stage;
+}
+${P}:not([data-route-covered]) [data-chat-landing='true'] [data-redesigned-composer]:not([data-popped-out]) {
+  anchor-name: --ultramarine-composer;
+}
+
 /* ═══ Print details: the wing's dots and inks on the rest of the app ═════════
    The dot tiles and the rule come from the script ("Print inks" below) as
    --ultramarine-* variables, drawn in the theme's blue (or the picked accent)
@@ -441,9 +452,10 @@ ${T} ::selection {
 //
 // The art is not copied into the theme: the app's stylesheet names its own
 // file, which is read once into a WebGL texture. If an update renames or drops
-// it, there is simply no wing. The canvas sits inside the landing surface
-// (`[data-chat-landing]`, an isolated stacking context), under its content, and
-// only while a new chat is on screen; the theme's CSS moves the composer down.
+// it, there is simply no wing. The canvas is in the plugin's own layer in
+// <body>, which CSS anchor positioning lays over the new chat's stage; it is
+// 0x0 whenever no new chat is on screen. The theme's CSS moves the composer
+// down and names the two anchors.
 
 const WING = {
   cell: 1, // CSS px per dither cell (snapped to whole device pixels)
@@ -452,6 +464,9 @@ const WING = {
   minWidth: 280, // CSS px: a narrower composer gets no wing
   texture: [1024, 512] // power of two, so the GPU can mipmap the art
 }
+
+// The composer's corner radius under this theme (--portal-radius-composer above).
+const COMPOSER_RADIUS = 6
 
 // Ink per mode. The blue follows an accent retint (`ultramarine-accent-<hex>`).
 const WING_INKS = {
@@ -556,7 +571,8 @@ uniform float uLean;    // turn toward the pointer
 uniform vec2 uCentre;   // the middle of the feathers, canvas px
 uniform float uReveal;  // 0..1 since the wing appeared
 uniform vec4 uRipple[6];// x, y (canvas px), age (s), strength
-uniform vec3 uBg;
+uniform vec4 uDock;     // the composer, kept clear: x, y, width, height (canvas px)
+uniform float uDockRadius; // its corner radius, canvas px
 uniform vec3 uInk;
 uniform vec3 uRed;
 uniform vec3 uGreen;
@@ -655,10 +671,11 @@ void main() {
   float red = clamp(d.r * 1.1, 0.0, 1.0) * outside;
   float green = clamp(d.g * 1.1, 0.0, 1.0) * outside;
   float th = bayer8(gl_FragCoord.xy);
-  vec3 col = uBg;
-  if (green > th) col = uGreen;
-  if (red > th) col = uRed;
-  if (d.b > th) col = uInk;
+  // The canvas lies over the stage, so it prints only ink: where no dot lands it stays clear.
+  vec4 col = vec4(0.0);
+  if (green > th) col = vec4(uGreen, 1.0);
+  if (red > th) col = vec4(uRed, 1.0);
+  if (d.b > th) col = vec4(uInk, 1.0);
 
   // A mist over the whole stage, in the same dither: slow drifting cloud, a
   // glow around the wing, and more of it where the pointer is moving.
@@ -669,13 +686,17 @@ void main() {
   // print a faint even grid over the empty stage.
   float mist = max(0.0, cloud * 0.16 + halo * 0.08 + stir * 0.06 - 0.02) * clamp(uReveal * 1.5, 0.0, 1.0);
   // Blue dots read louder on the light ground, so its mist is paler.
-  if (d.b <= th && mist > th && red <= th && green <= th) col = mix(uBg, uInk, 0.62 / (uGain * uGain));
+  if (d.b <= th && mist > th && red <= th && green <= th) col = vec4(uInk, 0.62 / (uGain * uGain));
 
   // Loose dust behind a moving pointer and in a ripple's wake.
   float grain = hash(floor(gl_FragCoord.xy) + uTick * 17.0);
-  if (d.b <= th && grain < stir * 0.03 + dust * 0.022) col = mix(uBg, uInk, 0.7);
+  if (d.b <= th && grain < stir * 0.03 + dust * 0.022) col = vec4(uInk, 0.7);
 
-  gl_FragColor = vec4(col, 1.0);
+  // Nothing over the composer: the canvas is above the stage, and the composer is on it.
+  vec2 q = abs(p - (uDock.xy + uDock.zw * 0.5)) - uDock.zw * 0.5 + uDockRadius;
+  if (uDock.z > 0.0 && length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - uDockRadius < 1.0) col = vec4(0.0);
+
+  gl_FragColor = col;
 }
 `
 
@@ -684,26 +705,11 @@ const hexRgb = hex => {
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]
 }
 
-// The ground under the wing, read as bytes from whatever colour syntax the app uses.
-function readGround() {
-  const probe = document.createElement('i')
-  probe.style.cssText = 'position:absolute;width:0;height:0;visibility:hidden;pointer-events:none;color:var(--theme-background-seed, #141412)'
-  document.body.append(probe)
-  const pixel = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
-  pixel.canvas.width = pixel.canvas.height = 1
-  pixel.fillStyle = getComputedStyle(probe).color
-  pixel.fillRect(0, 0, 1, 1)
-  const [r, g, b] = pixel.getImageData(0, 0, 1, 1).data
-  probe.remove()
-  return [r / 255, g / 255, b / 255]
-}
-
 function wingPalette() {
   const root = document.documentElement
   const inks = WING_INKS[root.classList.contains('dark') ? 'dark' : 'light']
   const accent = /-accent-([0-9a-f]{6})$/i.exec(root.dataset.hermesTheme ?? '')
   return {
-    uBg: readGround(),
     uInk: hexRgb(accent ? `#${accent[1]}` : inks.ink),
     uRed: hexRgb(inks.red),
     uGreen: hexRgb(inks.green),
@@ -711,17 +717,33 @@ function wingPalette() {
   }
 }
 
-function createWing() {
+// The plugin's own elements, in <body>; none is put inside the app's markup.
+// The theme's CSS names the new chat and its composer as CSS anchors
+// (--ultramarine-stage, --ultramarine-composer), and these follow them by CSS
+// anchor positioning, so the script never looks up the app's markup to place
+// them. With no new chat on screen the anchors are gone and both are 0x0.
+const anchored = name =>
+  `position:fixed;position-anchor:${name};left:anchor(left,0px);top:anchor(top,0px);` +
+  'width:anchor-size(width,0px);height:anchor-size(height,0px);pointer-events:none;'
+
+function createWing(ctx) {
+  // Over the new chat's stage and under the app's popovers and dialogs. It
+  // prints only ink, and keeps the composer clear (see the shader).
+  const layer = document.createElement('div')
+  layer.setAttribute('aria-hidden', 'true')
+  layer.dataset.ultramarineWing = ''
+  layer.style.cssText = `${anchored('--ultramarine-stage')}z-index:0;overflow:hidden;opacity:0;transition:opacity .5s ease;`
+  // An empty box on the composer, to read its place from.
+  const dock = document.createElement('div')
+  dock.setAttribute('aria-hidden', 'true')
+  dock.style.cssText = `${anchored('--ultramarine-composer')}visibility:hidden;`
   const canvas = document.createElement('canvas')
-  canvas.setAttribute('aria-hidden', 'true')
-  canvas.dataset.ultramarineWing = ''
-  // Under the landing's content (its surface is an isolated stacking context),
-  // over its transparent ground.
-  canvas.style.cssText =
-    'position:absolute;left:0;top:0;z-index:-1;pointer-events:none;image-rendering:pixelated;image-rendering:crisp-edges;opacity:0;transition:opacity .5s ease;'
+  canvas.style.cssText = 'position:absolute;left:0;top:0;image-rendering:pixelated;image-rendering:crisp-edges;'
+  layer.append(canvas)
 
   const gl = canvas.getContext('webgl', {
-    alpha: false,
+    alpha: true,
+    premultipliedAlpha: false,
     antialias: false,
     depth: false,
     stencil: false,
@@ -733,6 +755,7 @@ function createWing() {
   if (!gl) {
     return { destroy() {}, refresh() {} }
   }
+  document.body.append(layer, dock)
 
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
   let art = null
@@ -740,15 +763,16 @@ function createWing() {
   let program = null
   let at = {}
   let palette = wingPalette()
-  let host = null
+  let present = false
   let hiddenSince = 0
   let raf = 0
   let last = 0
   let born = performance.now()
   let lost = false
   let layout = null
-  let poll = 0
-  // The pointer, in CSS px relative to the host, eased toward where it is.
+  let dockBox = null
+  const off = []
+  // The pointer, in CSS px relative to the stage, eased toward where it is.
   const pointer = { x: 0, y: 0, tx: 0, ty: 0, presence: 0, target: 0, speed: 0, seen: 0, lx: 0, ly: 0, lt: 0 }
   let lean = 0
   let cellSize = WING.cell
@@ -798,7 +822,7 @@ function createWing() {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
     upload()
-    const names = ['uArt', 'uRes', 'uCell', 'uAnchor', 'uWing', 'uPivot', 'uUsed', 'uPhase', 'uRuffle', 'uDrift', 'uTick', 'uPointer', 'uSpeed', 'uLean', 'uCentre', 'uReveal', 'uRipple', 'uBg', 'uInk', 'uRed', 'uGreen', 'uGain']
+    const names = ['uArt', 'uRes', 'uCell', 'uAnchor', 'uWing', 'uPivot', 'uUsed', 'uPhase', 'uRuffle', 'uDrift', 'uTick', 'uPointer', 'uSpeed', 'uLean', 'uCentre', 'uReveal', 'uRipple', 'uDock', 'uDockRadius', 'uInk', 'uRed', 'uGreen', 'uGain']
     at = Object.fromEntries(names.map(n => [n, gl.getUniformLocation(program, n)]))
     gl.uniform1i(at.uArt, 0)
   }
@@ -806,10 +830,14 @@ function createWing() {
   // Size the canvas to the stage, and the wing to the composer: as wide as it,
   // standing on it with a small gap.
   const measure = () => {
-    if (!host) return
-    const box = host.getBoundingClientRect()
-    const composer = host.querySelector('[data-redesigned-composer]')
-    const dock = composer?.getBoundingClientRect()
+    const box = layer.getBoundingClientRect()
+    present = box.width > 0 && box.height > 0
+    if (!present) {
+      layout = null
+      return
+    }
+    const composer = dock.getBoundingClientRect()
+    const docked = composer.width > 0 && composer.height > 0 ? composer : null
     // Whole device pixels per cell, so every dot is the same size.
     const dpr = window.devicePixelRatio || 1
     const cell = (cellSize = Math.max(1, Math.round(WING.cell * dpr)) / dpr)
@@ -821,14 +849,15 @@ function createWing() {
       canvas.style.width = `${columns * cell}px`
       canvas.style.height = `${rows * cell}px`
     }
-    if (!art || !dock || dock.width < WING.minWidth) {
+    dockBox = docked && { x: docked.left - box.left, y: docked.top - box.top, width: docked.width, height: docked.height }
+    if (!art || !docked || docked.width < WING.minWidth) {
       layout = null
       return
     }
-    const width = dock.width
+    const width = docked.width
     const height = width * art.aspect
-    const left = dock.left - box.left
-    const top = dock.top - box.top - WING.gap - height
+    const left = docked.left - box.left
+    const top = docked.top - box.top - WING.gap - height
     layout = {
       x: left + art.pivot[0] * width,
       y: top + art.pivot[1] * height,
@@ -887,7 +916,10 @@ function createWing() {
     gl.uniform2f(at.uCentre, cx / cell, cy / cell)
     gl.uniform1f(at.uReveal, reveal)
     gl.uniform4fv(at.uRipple, rip)
-    for (const key of ['uBg', 'uInk', 'uRed', 'uGreen']) gl.uniform3fv(at[key], palette[key])
+    const d = dockBox ?? { x: 0, y: 0, width: 0, height: 0 }
+    gl.uniform4f(at.uDock, d.x / cell, d.y / cell, d.width / cell, d.height / cell)
+    gl.uniform1f(at.uDockRadius, COMPOSER_RADIUS / cell)
+    for (const key of ['uInk', 'uRed', 'uGreen']) gl.uniform3fv(at[key], palette[key])
     gl.uniform1f(at.uGain, palette.uGain)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
@@ -903,52 +935,35 @@ function createWing() {
   const play = () => {
     cancelAnimationFrame(raf)
     raf = 0
-    if (!host || lost) return
+    if (!present || lost) return
     if (!motion.matches && !document.hidden) raf = requestAnimationFrame(tick)
     else draw(performance.now())
   }
 
-  // Re-fit the moment the stage or the composer changes size, so the wing
-  // keeps the composer's width as the window resizes.
-  let watched = null
-  let watchedHost = null
-  const sizes = new ResizeObserver(() => {
+  // Re-fit when the stage or the composer changes size (the anchored boxes
+  // follow them), so the wing keeps the composer's width as the window resizes.
+  const show = () => {
+    layer.style.opacity = present && layout ? '1' : '0'
+  }
+  const refit = () => {
+    const was = present
     measure()
-    canvas.style.opacity = host && layout ? '1' : '0'
+    if (present && !was) {
+      // Back after a while away: grow in again.
+      if (performance.now() - hiddenSince > 1200) born = performance.now()
+      play()
+    } else if (!present && was) {
+      hiddenSince = performance.now()
+      play()
+    }
+    show()
+  }
+  const sizes = new ResizeObserver(() => {
+    refit()
     draw(performance.now())
   })
-  const watch = () => {
-    const composer = host?.querySelector('[data-redesigned-composer]') ?? null
-    if (composer === watched && host === watchedHost) return
-    sizes.disconnect()
-    watchedHost = host
-    watched = composer
-    if (host) sizes.observe(host)
-    if (composer) sizes.observe(composer)
-  }
-
-  // Follow the landing: it comes and goes with the route, and React may swap
-  // the element, so look for it a few times a second while the theme is on.
-  const follow = () => {
-    const next = document.querySelector('[data-chat-landing="true"]')
-    if (next !== host) {
-      if (next) {
-        // Back after a while away: grow in again.
-        if (!host && performance.now() - hiddenSince > 1200) born = performance.now()
-        next.append(canvas)
-      } else {
-        hiddenSince = performance.now()
-        canvas.remove()
-      }
-      host = next
-      measure()
-      play()
-    } else if (host) {
-      measure()
-    }
-    watch()
-    canvas.style.opacity = host && layout ? '1' : '0'
-  }
+  sizes.observe(layer)
+  sizes.observe(dock)
 
   const onMove = event => {
     if (!layout) return
@@ -1011,18 +1026,22 @@ function createWing() {
     draw(performance.now())
   }
 
-  canvas.addEventListener('webglcontextlost', onLost)
-  canvas.addEventListener('webglcontextrestored', onRestored)
-  window.addEventListener('pointermove', onMove, { passive: true })
-  window.addEventListener('pointerdown', onDown, { passive: true })
-  document.documentElement.addEventListener('pointerleave', onLeave)
-  window.addEventListener('resize', onResize)
-  document.addEventListener('visibilitychange', play)
-  motion.addEventListener('change', play)
+  off.push(
+    ctx.addEventListener(canvas, 'webglcontextlost', onLost),
+    ctx.addEventListener(canvas, 'webglcontextrestored', onRestored),
+    ctx.addEventListener(window, 'pointermove', onMove, { passive: true }),
+    ctx.addEventListener(window, 'pointerdown', onDown, { passive: true }),
+    ctx.addEventListener(document.documentElement, 'pointerleave', onLeave),
+    ctx.addEventListener(window, 'resize', onResize),
+    ctx.addEventListener(document, 'visibilitychange', play),
+    ctx.addEventListener(motion, 'change', play)
+  )
 
   build()
-  follow()
-  poll = window.setInterval(follow, 400)
+  refit()
+  // A move of the composer that keeps its size (the window grows taller) fires
+  // no ResizeObserver, so re-read the two boxes a few times a second as well.
+  off.push(ctx.setInterval(refit, 400))
 
   // The art arrives once; until then (or if the app has none) there is no wing.
   const url = findWingArt()
@@ -1035,7 +1054,7 @@ function createWing() {
         upload()
         born = performance.now()
         measure()
-        canvas.style.opacity = host && layout ? '1' : '0'
+        show()
         play()
       })
       .catch(error => console.warn(`[${PLUGIN.id}] wing art:`, error))
@@ -1053,17 +1072,10 @@ function createWing() {
       gone = true
       sizes.disconnect()
       cancelAnimationFrame(raf)
-      window.clearInterval(poll)
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerdown', onDown)
-      document.documentElement.removeEventListener('pointerleave', onLeave)
-      window.removeEventListener('resize', onResize)
-      document.removeEventListener('visibilitychange', play)
-      motion.removeEventListener('change', play)
-      canvas.removeEventListener('webglcontextlost', onLost)
-      canvas.removeEventListener('webglcontextrestored', onRestored)
+      for (const dispose of off.splice(0)) dispose()
       gl.getExtension('WEBGL_lose_context')?.loseContext()
-      canvas.remove()
+      layer.remove()
+      dock.remove()
     }
   }
 }
@@ -1071,7 +1083,7 @@ function createWing() {
 const isUltramarine = id => id === NAME || id.startsWith(`${NAME}-accent-`)
 
 // Run the wing while this theme is active in the redesigned shell, and only then.
-function wingBackdrop() {
+function wingBackdrop(ctx) {
   const root = document.documentElement
   let wing = null
   let pending = 0
@@ -1080,7 +1092,7 @@ function wingBackdrop() {
     pending = 0
     const active = isUltramarine(root.dataset.hermesTheme ?? '') && root.dataset.shell === 'portal'
     if (active && !wing) {
-      wing = createWing()
+      wing = createWing(ctx)
     } else if (!active && wing) {
       wing.destroy()
       wing = null
@@ -1220,7 +1232,7 @@ export default {
   name: PLUGIN.name,
   register(ctx) {
     ctx.register({ id: NAME, area: THEMES_AREA, data: THEME })
-    ctx.onDispose(wingBackdrop())
+    ctx.onDispose(wingBackdrop(ctx))
     ctx.onDispose(printInks())
   }
 }

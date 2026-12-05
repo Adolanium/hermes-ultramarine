@@ -12,13 +12,21 @@ Unofficial; not affiliated with Nous Research.
 
 ## Install
 
-You need Hermes Desktop with the redesigned interface. This was built against hermes-agent `d66d7495aa`
-(2026-12-04).
+From the plugin catalog:
 
-1. Copy `desktop/plugin.js` to `%LOCALAPPDATA%\hermes\desktop-plugins\ultramarine\plugin.js` (on macOS, to
-   `~/.hermes/desktop-plugins/ultramarine/plugin.js`). Hermes Desktop loads disk plugins on its own and
-   reloads them when the file changes.
-2. Type `/skin ultramarine` in the message box and press Enter.
+```
+hermes plugins install hermes-ultramarine
+```
+
+Or by hand: copy `desktop/plugin.js` to `%LOCALAPPDATA%\hermes\desktop-plugins\ultramarine\plugin.js` (on
+macOS, to `~/.hermes/desktop-plugins/ultramarine/plugin.js`). Hermes Desktop loads disk plugins on its own and
+reloads them when the file changes.
+
+Then type `/skin ultramarine` in the message box and press Enter.
+
+Most of the theme is written for Hermes Desktop's redesigned interface, which ships in builds after v0.23.6 (canary
+builds at the time of writing; this was built against hermes-agent `d66d7495aa`, 2026-12-04). On an earlier build,
+or in the classic interface, the theme applies its palette, fonts and corner radius only.
 
 To switch back, run `/skin` with any other theme name.
 
@@ -73,14 +81,35 @@ app's bubble, and the rule to a plain blue fade.
 The wing is the plugin's main script: one WebGL canvas, made while the theme is on in the redesigned interface and
 removed when it is not (and through `ctx.onDispose`). It finds the app's wing art by the URL the app's own stylesheet
 gives it (`artwork-wing-<hash>.avif`), reads it once, crops it to the drawing and uploads it as a texture; a shader
-then bends, ripples and dithers it at up to 30 fps. A few times a second it looks for the new-chat surface
-(`[data-chat-landing="true"]`) and places the canvas under that surface's content, and a `ResizeObserver` on that
-surface and on the composer (`[data-redesigned-composer]`) refits the wing to the composer's width the moment either
-changes size. The composer move is one CSS rule on the same two attributes, inside the app's own
-`@container chat-stage` query. If an update renames the art or either attribute, the wing or the move stops and
-nothing else changes. The loop stops while the window is hidden, and when no new chat is on screen.
+then bends, ripples and dithers it at up to 30 fps.
+
+The script puts nothing inside the app's markup and never looks it up. The canvas lives in the plugin's own layer, a
+`<div>` it appends to `<body>`, with a second, empty `<div>` beside it. The theme's CSS names the new-chat surface
+(`[data-chat-landing="true"]`) and its composer (`[data-redesigned-composer]`) as CSS anchors, and the two `<div>`s
+follow them with CSS anchor positioning, so the layer lies over the stage and the empty box over the composer. The
+script reads only the sizes of its own two boxes (a `ResizeObserver`, and a re-read a few times a second) to fit the
+wing to the composer's width. The layer prints only ink, leaves the composer's rectangle clear, and sits under the
+app's popovers and dialogs. With no new chat on screen, or while a page such as Library or Settings is painted over
+the chat (`data-route-covered`), the anchors are gone, both boxes fall to 0 × 0 and the loop stops. The composer move
+is one CSS rule on the same two attributes, inside the app's own `@container chat-stage` query. If an update renames
+the art or either attribute, the wing or the move stops and nothing else changes. Listeners and the timer go through
+`ctx.addEventListener` and `ctx.setInterval`, so they end with the plugin.
 
 `hermes plugins validate` desktop-surface check (run on 2026-12-05, with the wing and the print details): no refusals, no review cues.
+
+## What it reads, loads and adds
+
+- **Network:** applying the theme adds one stylesheet link to Google Fonts (`fonts.googleapis.com`, then font
+  files from `fonts.gstatic.com`) for Inter and IBM Plex Mono, through the theme's `fontUrl`. Nothing else goes
+  over the network.
+- **The app's stylesheet:** the wing script reads the app's own CSS rules once to find the URL of its wing art, and
+  loads that image from the app's bundle. It reads nothing else of the app's.
+- **Elements:** while the theme is on, it adds two `<div>`s (the wing's layer with its canvas, and an empty box) to
+  `<body>` and one `<style>` holding `--ultramarine-*` variables on `:root`. All three go when the theme is switched
+  off or the plugin unloads.
+- **Watching:** it watches `<html>`'s theme, shell, mode and accent attributes, and listens to pointer moves and
+  clicks anywhere in the window to steer the wing. Pointer positions stay in memory; nothing is stored or sent.
+- **Nothing else:** no storage, no files, no agent tools or hooks, no background processes, no telemetry.
 
 In the classic interface the theme still applies its palette, fonts and corner radius. The shell-specific
 parts (light Inter in place of the display face, the flat panels) belong to the redesigned interface
@@ -96,6 +125,10 @@ These were checked on 2026-12-05 in the running app (Windows, 1440 × 900, and a
   offset on Routines, Library, Hermes Market, a conversation and Settings › Appearance.
 - **The wing, both modes, at 1360 × 816:** it appears on a new chat with the intro on, matches the composer's
   width (also at 1100 × 760), leaves when a conversation opens, stays off with the intro off, and reacts to pointer sweeps (lens, split, mist, ripple, turn).
+- **The wing's placement, dark, at 1288 × 747 (after the move to CSS anchors):** its layer matched the new-chat
+  surface and its box matched the composer to the pixel; the composer stayed clear; the model menu and the Settings
+  menu drew over the wing; the layer fell to 0 × 0 on a conversation and under Library, Routines and Hermes Market,
+  and came back on a new chat.
 - **Both modes, computed styles:** 28 screens, settings pages and menus (command palette, context menu, model picker,
   tooltips) were swept for fonts, corner radii, off-palette colour, shadows and textures.
 
