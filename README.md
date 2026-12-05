@@ -108,3 +108,8 @@ Not checked:
 - the classic interface;
 - the wing in real time. It was checked frame by frame on a stepped clock over CDP, not watched live on screen;
 - the wing on a GPU without WebGL, where it is simply absent.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). It covers this repository's code and text. The wing is the app's own art, read from
+the app at run time; `media/wing.png` is a picture of it as the theme prints it.
