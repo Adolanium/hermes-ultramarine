@@ -544,7 +544,12 @@ uniform vec2 uAnchor;   // the shoulder, canvas px
 uniform vec2 uWing;     // the drawing's size, canvas px
 uniform vec2 uPivot;    // the shoulder, in the drawing's uv
 uniform vec2 uUsed;     // the share of the texture the drawing fills
-uniform float uTime;
+// Time enters only as phases and offsets wrapped in JS: a raw clock grows without
+// bound, and after hours on screen sin() and the noise hash lose precision on the GPU.
+uniform vec4 uPhase;    // breath, second breath, bend, feather wave (radians)
+uniform float uRuffle;  // the ruffle's phase (radians)
+uniform vec2 uDrift;    // the mist's drift
+uniform float uTick;    // the dust's frame, six a second
 uniform vec3 uPointer;  // canvas px, presence 0..1
 uniform float uSpeed;   // eased pointer speed 0..1
 uniform float uLean;    // turn toward the pointer
@@ -560,7 +565,13 @@ uniform float uGain;    // ink weight: light ground needs more dots to read the 
 float bayer2(vec2 a) { a = floor(a); return fract(dot(a, vec2(0.5, a.y * 0.75))); }
 float bayer4(vec2 a) { return bayer2(0.5 * a) * 0.25 + bayer2(a); }
 float bayer8(vec2 a) { return bayer4(0.5 * a) * 0.25 + bayer2(a); }
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+// Without sin: at large inputs sin loses precision on the GPU and the sin hash
+// falls into diagonal bands of zeros, which print as streaks and discs of dust.
+float hash(vec2 p) {
+  vec3 q = fract(vec3(p.xyx) * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
 float vnoise(vec2 p) {
   vec2 i = floor(p), f = fract(p);
   f = f * f * (3.0 - 2.0 * f);
@@ -580,12 +591,12 @@ vec2 wingUv(vec2 p, float extra) {
   vec2 q = p - uAnchor;
   float r = length(q) / uWing.x;
   // Breath, a slow bend that travels out to the tips, and the turn toward the pointer.
-  float breath = 0.035 * sin(uTime * 0.55) + 0.012 * sin(uTime * 1.31 + 1.0);
-  float bend = 0.05 * r * sin(uTime * 0.9 - r * 3.2);
+  float breath = 0.035 * sin(uPhase.x) + 0.012 * sin(uPhase.y + 1.0);
+  float bend = 0.05 * r * sin(uPhase.z - r * 3.2);
   q = turn(q, breath + bend + uLean + extra * r);
   vec2 uv = uPivot + q / uWing;
   // A slow wave runs out along the feathers, strongest toward the tip.
-  uv.y += sin(uv.x * 9.0 - uTime * 1.3) * 0.006 * uv.x;
+  uv.y += sin(uv.x * 9.0 - uPhase.w) * 0.006 * uv.x;
   return uv;
 }
 
@@ -597,7 +608,7 @@ float density(vec4 t) { return t.a; }
 vec4 inks(vec2 p, vec2 split) {
   // A fast pointer shakes the feathers, the tip most.
   float r = length(p - uAnchor) / uWing.x;
-  float ruffle = r * r * 0.03 * uSpeed * sin(uTime * 9.0 - r * 18.0);
+  float ruffle = r * r * 0.03 * uSpeed * sin(uRuffle - r * 18.0);
   vec2 base = wingUv(p, ruffle);
   vec2 s = split / uWing;
   vec4 blue = art(base);
@@ -652,7 +663,7 @@ void main() {
   // A mist over the whole stage, in the same dither: slow drifting cloud, a
   // glow around the wing, and more of it where the pointer is moving.
   vec2 m = at / uRes.y;
-  float cloud = smoothstep(0.4, 0.85, fbm(m * 2.4 + vec2(uTime * 0.018, -uTime * 0.011)));
+  float cloud = smoothstep(0.4, 0.85, fbm(m * 2.4 + uDrift));
   float halo = exp(-pow(length((at - uCentre) / (uWing * vec2(0.55, 0.7))), 2.0));
   // Less than one dot in 64 is no dot: the ordered screen would otherwise
   // print a faint even grid over the empty stage.
@@ -661,7 +672,7 @@ void main() {
   if (d.b <= th && mist > th && red <= th && green <= th) col = mix(uBg, uInk, 0.62 / (uGain * uGain));
 
   // Loose dust behind a moving pointer and in a ripple's wake.
-  float grain = hash(floor(gl_FragCoord.xy) + floor(uTime * 6.0));
+  float grain = hash(floor(gl_FragCoord.xy) + uTick * 17.0);
   if (d.b <= th && grain < stir * 0.03 + dust * 0.022) col = mix(uBg, uInk, 0.7);
 
   gl_FragColor = vec4(col, 1.0);
@@ -787,7 +798,7 @@ function createWing() {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
     upload()
-    const names = ['uArt', 'uRes', 'uCell', 'uAnchor', 'uWing', 'uPivot', 'uUsed', 'uTime', 'uPointer', 'uSpeed', 'uLean', 'uCentre', 'uReveal', 'uRipple', 'uBg', 'uInk', 'uRed', 'uGreen', 'uGain']
+    const names = ['uArt', 'uRes', 'uCell', 'uAnchor', 'uWing', 'uPivot', 'uUsed', 'uPhase', 'uRuffle', 'uDrift', 'uTick', 'uPointer', 'uSpeed', 'uLean', 'uCentre', 'uReveal', 'uRipple', 'uBg', 'uInk', 'uRed', 'uGreen', 'uGain']
     at = Object.fromEntries(names.map(n => [n, gl.getUniformLocation(program, n)]))
     gl.uniform1i(at.uArt, 0)
   }
@@ -832,13 +843,15 @@ function createWing() {
   const draw = now => {
     if (!program || lost || !layout) return
     const still = motion.matches
-    const dt = Math.min(0.1, (now - (pointer.lt || now)) / 1000)
+    const elapsed = Math.max(0, (now - (pointer.lt || now)) / 1000)
+    const dt = Math.min(0.1, elapsed)
     pointer.lt = now
     const k = still ? 1 : 1 - Math.pow(0.0015, dt) // ~eased in a quarter second
     pointer.x += (pointer.tx - pointer.x) * k
     pointer.y += (pointer.ty - pointer.y) * k
     pointer.presence += ((still ? 0 : pointer.target) - pointer.presence) * k * 0.6
-    pointer.speed *= Math.pow(0.08, dt)
+    // On real elapsed time, so the stir has settled after a stall too.
+    pointer.speed *= Math.pow(0.08, elapsed)
 
     const { x, y, cx, cy, width, height } = layout
     const cell = cellSize
@@ -861,7 +874,13 @@ function createWing() {
     gl.uniform2f(at.uWing, width / cell, height / cell)
     gl.uniform2f(at.uPivot, art.pivot[0], art.pivot[1])
     gl.uniform2f(at.uUsed, art.used[0], art.used[1])
-    gl.uniform1f(at.uTime, t)
+    // Wrapped here, in double precision, so the shader's inputs stay small however long the wing is up.
+    const phase = f => (t * f) % (2 * Math.PI)
+    gl.uniform4f(at.uPhase, phase(0.55), phase(1.31), phase(0.9), phase(1.3))
+    gl.uniform1f(at.uRuffle, phase(9))
+    // The start is a calm patch of the cloud, so a new chat does not open in a thick one.
+    gl.uniform2f(at.uDrift, (328 + t * 0.018) % 2048, -((196.8 + t * 0.011) % 2048))
+    gl.uniform1f(at.uTick, Math.floor(t * 6) % 4096)
     gl.uniform3f(at.uPointer, pointer.x / cell, pointer.y / cell, pointer.presence)
     gl.uniform1f(at.uSpeed, still ? 0 : Math.min(1, pointer.speed))
     gl.uniform1f(at.uLean, lean)
