@@ -41,7 +41,7 @@ To switch back, run `/skin` with any other theme name.
 | **Blocking marker** | Status "attention" is the reference's `#EDFF45` in dark, and warning badges wear it on a dim tint of itself. |
 | **Danger** | Delete items, danger buttons and error text use the theme's reds: `#FF6B5E` in dark, `#C8322F` in light. The app's own `#FF7373` is a dark-mode ink and is only 2.6:1 on a light ground. |
 | **Status bar** | Its chips are solid tiles, like the theme's other controls. |
-| **The wing** | A new chat with the intro on (the app's centred landing) shows the app's own wing (the redesign's "Wing" window art) just above the composer, exactly as wide as it; it follows the composer's width as the window resizes. With the intro off, the app treats a new chat as an empty conversation, and there is no wing. It is reprinted as a fine ordered dither (one device pixel per dot) in the theme's blue, with red passes misregistered along its top edges and green below, like a riso print, over a faint mist of the same dots that drifts across the whole stage. The wing breathes and a slow wave runs out along its feathers. Near the pointer the dots fill in and the inks split apart, and while it moves the mist thickens around it, settling once it rests; a quick sweep or a click sends a ripple through the feathers; the wing tip lifts or dips a little toward the pointer. With reduced motion on, it holds still. |
+| **The wing** | A new chat with the intro on (the app's centred landing) shows the app's own wing (the redesign's "Wing" window art) just above the composer, as wide as it; it follows the composer's width as the window resizes. When the room above the composer is too short for that (a first-run landing puts its greeting in the same box), the wing is drawn smaller, centred over the composer, so its tip stays inside the stage; below 280px wide it is left out. With the intro off, the app treats a new chat as an empty conversation, and there is no wing. It is reprinted as a fine ordered dither (one device pixel per dot) in the theme's blue, with red passes misregistered along its top edges and green below, like a riso print, over a faint mist of the same dots that drifts across the whole stage. The wing breathes and a slow wave runs out along its feathers. Near the pointer the dots fill in and the inks split apart, and while it moves the mist thickens around it, settling once it rests; a quick sweep or a click sends a ripple through the feathers; the wing tip lifts or dips a little toward the pointer. With reduced motion on, it holds still. |
 | **Page titles** | 48px light Inter with tighter tracking, over a 2px blue rule that is solid for its first stretch and then breaks into the wing's dots. |
 | **Selected rows** | The selected nav item and chat row are printed in one layer of fine blue halftone, in place of the grey slab. Lighter in light mode, so the text keeps its contrast. |
 | **Your messages** | A light blue dot over the bubble, so your turns differ from the agent's in texture as well as position. Kept faint in both modes. |
@@ -95,7 +95,7 @@ is one CSS rule on the same two attributes, inside the app's own `@container cha
 the art or either attribute, the wing or the move stops and nothing else changes. Listeners and the timer go through
 `ctx.addEventListener` and `ctx.setInterval`, so they end with the plugin.
 
-`hermes plugins validate` desktop-surface check (run on 2026-12-05, with the wing and the print details): no refusals, no review cues.
+`hermes plugins validate` desktop-surface check (run on 2026-12-05, with the wing and the print details, and again on 2026-12-08 for 0.1.1): no refusals, no review cues.
 
 ## What it reads, loads and adds
 
@@ -132,13 +132,20 @@ These were checked on 2026-12-05 in the running app (Windows, 1440 × 900, and a
 - **Both modes, computed styles:** 28 screens, settings pages and menus (command palette, context menu, model picker,
   tooltips) were swept for fonts, corner radii, off-palette colour, shadows and textures.
 
+On 2026-12-08, for 0.1.1, on macOS (Apple GPU), hermes-agent main `2911cdc4`, 1440 × 900 and 900 × 800, driven over CDP:
+
+- **The wing, both modes:** no stray dotted lines along the drawing's box (0.1.0 printed them on Apple GPUs); on a
+  first-run landing with the greeting, the wing sits whole above the greeting at both sizes and the mist thins out
+  toward the composer instead of stopping at a hard edge; on a returning landing it is as wide as the composer, as before.
+- **Pages, both modes:** a conversation, Library, Agents, and the narrow navigation sheet at 620 px.
+- **Classic interface, light:** palette, fonts and corners apply; the app's own wing shows, and the theme's stays off.
+- No console errors from the theme.
+
 Not checked:
 
-- macOS;
 - Window Glass (translucency);
 - other accent picks (the dots and rule follow the accent in code, not checked on screen);
 - other zoom levels than the app's 1.1 (the tiles are drawn per device pixel ratio, not checked on screen);
-- the classic interface;
 - the wing in real time. It was checked frame by frame on a stepped clock over CDP, not watched live on screen;
 - the wing on a GPU without WebGL, where it is simply absent.
 

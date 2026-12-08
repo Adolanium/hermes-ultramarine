@@ -462,6 +462,7 @@ const WING = {
   fps: 30,
   gap: 20, // CSS px between the wing and the composer
   minWidth: 280, // CSS px: a narrower composer gets no wing
+  headroom: 16, // CSS px kept clear above the wing's tip
   texture: [1024, 512] // power of two, so the GPU can mipmap the art
 }
 
@@ -597,9 +598,14 @@ float fbm(vec2 p) { return 0.55 * vnoise(p) + 0.3 * vnoise(p * 2.03 + 7.1) + 0.1
 
 vec2 turn(vec2 v, float a) { float c = cos(a), s = sin(a); return vec2(c * v.x - s * v.y, s * v.x + c * v.y); }
 
+// Sampled on every pixel and masked after: a texture read inside a branch has
+// no defined derivatives where neighbouring pixels take the other path, and some
+// GPUs (Apple's, through ANGLE) then read a coarse mip there, which printed the
+// drawing's box edges as dotted lines.
 vec4 art(vec2 uv) {
-  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return vec4(0.0);
-  return texture2D(uArt, uv * uUsed);
+  vec4 t = texture2D(uArt, clamp(uv, 0.0, 1.0) * uUsed);
+  vec2 inside = step(vec2(0.0), uv) * step(uv, vec2(1.0));
+  return t * inside.x * inside.y;
 }
 
 // Where a screen point lands on the art.
@@ -684,7 +690,13 @@ void main() {
   float halo = exp(-pow(length((at - uCentre) / (uWing * vec2(0.55, 0.7))), 2.0));
   // Less than one dot in 64 is no dot: the ordered screen would otherwise
   // print a faint even grid over the empty stage.
-  float mist = max(0.0, cloud * 0.16 + halo * 0.08 + stir * 0.06 - 0.02) * clamp(uReveal * 1.5, 0.0, 1.0);
+  // The composer's box is kept clear (below); the mist thins out toward it
+  // rather than stopping at a hard edge, which showed as a blank rectangle
+  // when the box also holds the landing's greeting.
+  vec2 q = abs(p - (uDock.xy + uDock.zw * 0.5)) - uDock.zw * 0.5 + uDockRadius;
+  float dockDist = uDock.z > 0.0 ? length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - uDockRadius : 1.0e4;
+  float mist = max(0.0, cloud * 0.16 + halo * 0.08 + stir * 0.06 - 0.02) * clamp(uReveal * 1.5, 0.0, 1.0)
+    * smoothstep(1.0, 1.0 + 32.0 / uCell, dockDist);
   // Blue dots read louder on the light ground, so its mist is paler.
   if (d.b <= th && mist > th && red <= th && green <= th) col = vec4(uInk, 0.62 / (uGain * uGain));
 
@@ -693,8 +705,7 @@ void main() {
   if (d.b <= th && grain < stir * 0.03 + dust * 0.022) col = vec4(uInk, 0.7);
 
   // Nothing over the composer: the canvas is above the stage, and the composer is on it.
-  vec2 q = abs(p - (uDock.xy + uDock.zw * 0.5)) - uDock.zw * 0.5 + uDockRadius;
-  if (uDock.z > 0.0 && length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - uDockRadius < 1.0) col = vec4(0.0);
+  if (dockDist < 1.0) col = vec4(0.0);
 
   gl_FragColor = col;
 }
@@ -854,9 +865,17 @@ function createWing(ctx) {
       layout = null
       return
     }
-    const width = docked.width
+    // As wide as the composer, unless the room above it is too short (a
+    // newcomer's landing puts its greeting in the same box): then smaller and
+    // centred over it, so the tip is never cut off by the top of the stage.
+    const room = docked.top - box.top - WING.gap - WING.headroom
+    const width = Math.min(docked.width, room / art.aspect)
+    if (width < WING.minWidth) {
+      layout = null
+      return
+    }
     const height = width * art.aspect
-    const left = docked.left - box.left
+    const left = docked.left - box.left + (docked.width - width) / 2
     const top = docked.top - box.top - WING.gap - height
     layout = {
       x: left + art.pivot[0] * width,
